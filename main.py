@@ -104,7 +104,7 @@ async def handler(websocket):
     print(f"Client connected ({len(clients)} total)")
     try:
         async for _ in websocket:
-            pass  # we don't expect incoming messages, just keep the socket open
+            pass
     finally:
         clients.discard(websocket)
         print(f"Client disconnected ({len(clients)} total)")
@@ -134,7 +134,6 @@ def main():
     audio_thread = threading.Thread(target=start_audio_stream, daemon=True)
     audio_thread.start()
 
-    print("Open audio_visualizer.html in your browser to see the graphs.\n")
     asyncio.run(run_server())
 
 
