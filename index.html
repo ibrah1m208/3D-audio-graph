@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Signal Scope — Live Audio Analyzer</title>
+<title>Audio 3D Mapping</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -22,6 +22,7 @@
     --freq-bg: #e8f6f8;
     --live: #15803d;
     --off: #c0392b;
+    --gated: #a3ab9e;
   }
 
   * { box-sizing: border-box; }
@@ -100,7 +101,7 @@
     display: grid;
     grid-template-columns: repeat(4, minmax(140px, 1fr));
     gap: 14px;
-    margin-bottom: 24px;
+    margin-bottom: 18px;
   }
 
   .readout {
@@ -142,6 +143,7 @@
     padding: 16px 18px 12px;
     position: relative;
     overflow: hidden;
+    margin-bottom: 18px;
   }
 
   .panel-head {
@@ -161,13 +163,77 @@
 
   .panel-head .hint {
     font-size: 10px;
-    color: var(--ink-dim);
-    letter-spacing: 0.05em;
+    letter-spacing: 0.1em;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 3px;
+    background: var(--gated);
+    color: #ffffff;
   }
+  .panel-head .hint.open { background: var(--amp); }
+  .panel-head .hint.calibrating { background: var(--pitch); }
+
+  .meter-track {
+    position: relative;
+    height: 14px;
+    background: var(--grid-faint);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    margin-bottom: 14px;
+    overflow: visible;
+  }
+
+  .meter-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--gated);
+    border-radius: 2px 0 0 2px;
+    transition: width 0.05s linear, background 0.15s;
+  }
+  .meter-fill.open { background: var(--amp); }
+
+  .meter-threshold {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    left: 20%;
+    width: 2px;
+    background: var(--ink);
+  }
+  .meter-threshold::after {
+    content: "";
+    position: absolute;
+    top: -5px;
+    left: -4px;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 6px solid var(--ink);
+  }
+
+  .gate-controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .gate-controls input[type="range"] {
+    flex: 1;
+    accent-color: var(--ink);
+    height: 4px;
+  }
+
+  .threshold-value {
+    font-size: 12px;
+    color: var(--ink-dim);
+    min-width: 96px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .threshold-value b { color: var(--ink); font-weight: 700; }
 
   #cv-3d {
     width: 100%;
-    height: 620px;
+    height: 560px;
     cursor: grab;
     border-radius: 3px;
     overflow: hidden;
@@ -209,7 +275,7 @@
 
   @media (max-width: 900px) {
     .readouts { grid-template-columns: repeat(2, 1fr); }
-    #cv-3d { height: 440px; }
+    #cv-3d { height: 420px; }
   }
 </style>
 </head>
@@ -217,9 +283,8 @@
 
 <header>
   <div class="title-block">
-    <div class="eyebrow">Mic Input · Real-Time DSP</div>
-    <h1>Signal Scope</h1>
-    <div class="sub">3D trajectory — pitch × amplitude × frequency</div>
+    <h1>Audio 3D mapping</h1>
+    <div class="sub">Pitch - Amplitude - Frequency</div>
   </div>
   <div id="status"><span class="dot"></span><span id="status-text">connecting…</span></div>
 </header>
@@ -245,8 +310,23 @@
 
 <div class="panel">
   <div class="panel-head">
+    <span class="name">Noise Gate</span>
+    <span class="hint" id="gate-state">CONNECTING</span>
+  </div>
+  <div class="meter-track">
+    <div class="meter-fill" id="meter-fill"></div>
+    <div class="meter-threshold" id="meter-threshold"></div>
+  </div>
+  <div class="gate-controls">
+    <input type="range" id="threshold-slider" min="0" max="0.08" step="0.0005" value="0.01">
+    <span class="threshold-value">threshold <b id="threshold-value">0.0100</b> RMS</span>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
     <span class="name">3D Trajectory</span>
-    <span class="hint">drag to orbit · scroll to zoom</span>
+    <span class="hint" style="background: transparent; color: var(--ink-dim); font-weight: 500;">drag to orbit · scroll to zoom</span>
   </div>
   <div class="axis-legend">
     <span><i style="background:#b45309"></i>X pitch</span>
@@ -257,7 +337,7 @@
 </div>
 
 <footer>
-  Expecting a WebSocket stream at <code>ws://localhost:8765</code> from <code>main.py</code>. Start the Python script first, then load this page.
+  Expecting a WebSocket stream at <code>ws://localhost:8765</code> from <code>main.py</code>. Start the Python script first, then load this page. The gate stays quiet for the first ~1.5s while the script calibrates a noise profile from room tone.
 </footer>
 
 <script type="importmap">
@@ -281,6 +361,34 @@ const rPitch = document.getElementById("r-pitch");
 const rNote = document.getElementById("r-note");
 const rRms = document.getElementById("r-rms");
 const rDom = document.getElementById("r-dom");
+
+const gateStateEl = document.getElementById("gate-state");
+const meterFill = document.getElementById("meter-fill");
+const meterThreshold = document.getElementById("meter-threshold");
+const thresholdSlider = document.getElementById("threshold-slider");
+const thresholdValueEl = document.getElementById("threshold-value");
+
+const METER_MAX = 0.08; // matches slider max; rough ceiling for meter scaling
+
+let currentThreshold = parseFloat(thresholdSlider.value);
+let userAdjustedThreshold = false;
+let ws;
+
+function positionThresholdMarker() {
+  const pct = Math.min(currentThreshold / METER_MAX, 1) * 100;
+  meterThreshold.style.left = pct + "%";
+}
+positionThresholdMarker();
+
+thresholdSlider.addEventListener("input", () => {
+  currentThreshold = parseFloat(thresholdSlider.value);
+  userAdjustedThreshold = true;
+  thresholdValueEl.textContent = currentThreshold.toFixed(4);
+  positionThresholdMarker();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "set_threshold", value: currentThreshold }));
+  }
+});
 
 const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 function freqToNote(freq) {
@@ -317,7 +425,6 @@ controls.minDistance = 4;
 controls.maxDistance = 40;
 controls.update();
 
-// domain -> plot space
 const X_RANGE = [-5.5, 5.5];   // pitch
 const Y_RANGE = [0, 6.5];      // amplitude
 const Z_RANGE = [0, 8.5];      // dominant frequency
@@ -343,7 +450,6 @@ function makeLabel(text, color) {
   canvas.width = 340; canvas.height = 80;
   const ctx = canvas.getContext("2d");
   ctx.font = "700 34px 'JetBrains Mono', monospace";
-  // white halo for legibility over the grid
   ctx.lineWidth = 8;
   ctx.strokeStyle = "#f6f7f4";
   ctx.textBaseline = "middle";
@@ -370,11 +476,15 @@ const lblFreq = makeLabel("FREQ (Hz) \u2192", "#0e7490");
 lblFreq.position.set(0, 0, Z_RANGE[1] + 1.3);
 scene.add(lblFreq);
 
-// scrolling trail = phase-space trajectory
-const TRAIL_MAX = 240;
-const trail = [];
-const posArr = new Float32Array(TRAIL_MAX * 3);
-const colArr = new Float32Array(TRAIL_MAX * 3);
+// Points older than TRAIL_TTL_MS are dropped every frame, and colors fade
+// toward the background color as they approach that age — so the line
+// disappears behind itself after ~20s instead of just capping at a count.
+const TRAIL_TTL_MS = 20000;
+const TRAIL_CAPACITY = 700; // headroom for ~20s at the fastest plausible update rate
+let trail = []; // { x, y, z, t }
+
+const posArr = new Float32Array(TRAIL_CAPACITY * 3);
+const colArr = new Float32Array(TRAIL_CAPACITY * 3);
 const trailGeo = new THREE.BufferGeometry();
 trailGeo.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
 trailGeo.setAttribute("color", new THREE.BufferAttribute(colArr, 3));
@@ -388,12 +498,19 @@ const head = new THREE.Mesh(
 );
 scene.add(head);
 
-const OLD_COLOR = new THREE.Color(0xd7dcd1);
 const NEW_COLOR = new THREE.Color(0x0e7490);
+const FADE_COLOR = new THREE.Color(0xf6f7f4); // matches --bg, so old points fade to invisible
 
-function updateTrail(point) {
-  trail.push(point);
-  if (trail.length > TRAIL_MAX) trail.shift();
+function addPoint(point) {
+  trail.push({ ...point, t: performance.now() });
+}
+
+function refreshTrailGeometry() {
+  const now = performance.now();
+  trail = trail.filter((p) => now - p.t <= TRAIL_TTL_MS);
+  if (trail.length > TRAIL_CAPACITY) {
+    trail = trail.slice(trail.length - TRAIL_CAPACITY);
+  }
 
   const n = trail.length;
   for (let i = 0; i < n; i++) {
@@ -401,8 +518,8 @@ function updateTrail(point) {
     posArr[i * 3] = p.x;
     posArr[i * 3 + 1] = p.y;
     posArr[i * 3 + 2] = p.z;
-    const t = n > 1 ? i / (n - 1) : 1;
-    const c = OLD_COLOR.clone().lerp(NEW_COLOR, t);
+    const frac = Math.min((now - p.t) / TRAIL_TTL_MS, 1); // 0 = brand new, 1 = about to vanish
+    const c = NEW_COLOR.clone().lerp(FADE_COLOR, frac);
     colArr[i * 3] = c.r;
     colArr[i * 3 + 1] = c.g;
     colArr[i * 3 + 2] = c.b;
@@ -412,8 +529,13 @@ function updateTrail(point) {
   trailGeo.setDrawRange(0, n);
   trailGeo.computeBoundingSphere();
 
-  const last = trail[n - 1];
-  head.position.set(last.x, last.y, last.z);
+  if (n > 0) {
+    head.visible = true;
+    const last = trail[n - 1];
+    head.position.set(last.x, last.y, last.z);
+  } else {
+    head.visible = false;
+  }
 }
 
 function mapRange(v, inMin, inMax, outMin, outMax) {
@@ -432,12 +554,13 @@ function plot3D(pitch, rms, domFreq) {
   }
   const y = mapRange(rms, 0, 0.25, Y_RANGE[0], Y_RANGE[1]);
   const z = mapRange(domFreq, 0, 4000, Z_RANGE[0], Z_RANGE[1]);
-  updateTrail({ x, y, z });
+  addPoint({ x, y, z });
 }
 
 function animate3d() {
   requestAnimationFrame(animate3d);
   controls.update();
+  refreshTrailGeometry();
   renderer.render(scene, camera);
 }
 animate3d();
@@ -455,7 +578,32 @@ new ResizeObserver(() => {
 /* ---------------------------------------------------------- */
 
 function render(data) {
-  const { fft, frequency, pitch, rms } = data;
+  const { fft, frequency, pitch, rms, mic_level, threshold, calibrating } = data;
+
+  // sync slider to the server's threshold once, unless the user has taken control
+  if (!userAdjustedThreshold && typeof threshold === "number") {
+    currentThreshold = threshold;
+    thresholdSlider.value = threshold;
+    thresholdValueEl.textContent = threshold.toFixed(4);
+    positionThresholdMarker();
+  }
+
+  const level = typeof mic_level === "number" ? mic_level : 0;
+  const isOpen = !calibrating && level >= currentThreshold;
+
+  meterFill.style.width = Math.min(level / METER_MAX, 1) * 100 + "%";
+  meterFill.classList.toggle("open", isOpen);
+
+  gateStateEl.classList.remove("open", "calibrating");
+  if (calibrating) {
+    gateStateEl.textContent = "CALIBRATING";
+    gateStateEl.classList.add("calibrating");
+  } else if (isOpen) {
+    gateStateEl.textContent = "OPEN";
+    gateStateEl.classList.add("open");
+  } else {
+    gateStateEl.textContent = "GATED";
+  }
 
   let domIdx = 0, domVal = -Infinity;
   for (let i = 0; i < fft.length; i++) {
@@ -472,7 +620,7 @@ function render(data) {
 }
 
 function connect() {
-  const ws = new WebSocket(WS_URL);
+  ws = new WebSocket(WS_URL);
 
   ws.onopen = () => {
     statusEl.classList.add("live");
